@@ -16,7 +16,7 @@ jobs:
     - name: Install WSL2 distribution
       uses: Vampire/setup-wsl@v7
       with:
-        distribution: Ubuntu-24.04
+        distribution: Ubuntu-26.04
         wsl-version: 2
         additional-packages: erlang-nox erlang-dev make git iproute2 ca-certificates
 
@@ -31,6 +31,7 @@ jobs:
       shell: wsl-bash {0}
       run: |
         set -e
+        cat /etc/os-release | head -2
         erl -noshell -eval 'io:format("OTP ~s~n",[erlang:system_info(otp_release)]),halt().'
         cd ~
         git clone -q https://github.com/ninenines/cowboy cowboy-master
