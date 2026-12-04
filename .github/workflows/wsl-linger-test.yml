@@ -41,7 +41,7 @@ jobs:
         (cd cowboy-master && make -j1 >/tmp/build-master.log 2>&1 || { tail -50 /tmp/build-master.log; exit 1; })
         (cd cowboy-pr && make -j1 >/tmp/build-pr.log 2>&1 || { tail -50 /tmp/build-pr.log; exit 1; })
         mkdir -p ~/probe && cp "$(wslpath '${{ github.workspace }}')"/wsl-test/* ~/probe/
-        cd ~/probe && erlc ws_h.erl
+        cd ~/probe && sed -i 's/\r$//' start_servers.sh && erlc ws_h.erl
         git -C ~/cowboy-master log --oneline -1; git -C ~/cowboy-pr log --oneline -1
         ip -4 addr show eth0 || true
 
@@ -54,9 +54,13 @@ jobs:
       shell: pwsh
       run: |
         New-Item -ItemType Directory -Force logs | Out-Null
-        $m = Start-Process wsl.exe -ArgumentList '-u','root','-e','bash','-lc','cd ~/probe && escript ws_server.escript ~/cowboy-master 18080 ~/probe > /tmp/server-master.log 2>&1' -PassThru -WindowStyle Hidden
-        $p = Start-Process wsl.exe -ArgumentList '-u','root','-e','bash','-lc','cd ~/probe && escript ws_server.escript ~/cowboy-pr 18081 ~/probe > /tmp/server-pr.log 2>&1' -PassThru -WindowStyle Hidden
-        Start-Sleep 10
+        $srv = Start-Process wsl.exe -ArgumentList '-u root -e bash /root/probe/start_servers.sh' -PassThru -WindowStyle Hidden
+        for ($i = 0; $i -lt 60; $i++) {
+          $l = wsl -u root -e ss -tln
+          if (($l -match ':18080') -and ($l -match ':18081')) { break }
+          Start-Sleep 1
+        }
+        wsl -u root -e bash -c 'cat /tmp/server-master.log /tmp/server-pr.log'
         wsl -u root -e ss -tlnp
         netstat -ano -p tcp | Select-String ':1808'
         Get-Process wslrelay -ErrorAction SilentlyContinue | Format-Table Id,ProcessName,StartTime
