@@ -1,0 +1,79 @@
+name: WSL2 wslrelay linger test (cowboy#1772)
+
+on:
+  push:
+    branches:
+      - wsl-linger-test-1772
+  workflow_dispatch:
+
+jobs:
+  wsl:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install WSL2 distribution
+      uses: Vampire/setup-wsl@v7
+      with:
+        distribution: Ubuntu-24.04
+        wsl-version: 2
+        additional-packages: erlang-nox erlang-dev make git iproute2 ca-certificates
+
+    - name: WSL info
+      shell: pwsh
+      run: |
+        wsl -l -v
+        wsl --version
+        Get-Content "$env:USERPROFILE\.wslconfig" -ErrorAction SilentlyContinue
+
+    - name: Build Cowboy master and PR head inside WSL
+      shell: wsl-bash {0}
+      run: |
+        set -e
+        erl -noshell -eval 'io:format("OTP ~s~n",[erlang:system_info(otp_release)]),halt().'
+        cd ~
+        git clone -q https://github.com/ninenines/cowboy cowboy-master
+        cd cowboy-master && git fetch -q origin pull/1772/head && git checkout -q dddd3318510cdf3b2977cdc66ef0da13b842a1a6 && cd ..
+        git clone -q cowboy-master cowboy-pr
+        cd cowboy-pr && git fetch -q https://github.com/ninenines/cowboy pull/1772/head && git checkout -q d4091c5650fa57814b87fb9f10257c81529a0876 && cd ..
+        (cd cowboy-master && make -j1 >/tmp/build-master.log 2>&1 || { tail -50 /tmp/build-master.log; exit 1; })
+        (cd cowboy-pr && make -j1 >/tmp/build-pr.log 2>&1 || { tail -50 /tmp/build-pr.log; exit 1; })
+        mkdir -p ~/probe && cp "$(wslpath '${{ github.workspace }}')"/wsl-test/* ~/probe/
+        cd ~/probe && erlc ws_h.erl
+        git -C ~/cowboy-master log --oneline -1; git -C ~/cowboy-pr log --oneline -1
+        ip -4 addr show eth0 || true
+
+    - name: Install Erlang on Windows
+      uses: erlef/setup-beam@v1
+      with:
+        otp-version: '27'
+
+    - name: Run tests
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force logs | Out-Null
+        $m = Start-Process wsl.exe -ArgumentList '-u','root','-e','bash','-lc','cd ~/probe && escript ws_server.escript ~/cowboy-master 18080 ~/probe > /tmp/server-master.log 2>&1' -PassThru -WindowStyle Hidden
+        $p = Start-Process wsl.exe -ArgumentList '-u','root','-e','bash','-lc','cd ~/probe && escript ws_server.escript ~/cowboy-pr 18081 ~/probe > /tmp/server-pr.log 2>&1' -PassThru -WindowStyle Hidden
+        Start-Sleep 10
+        wsl -u root -e ss -tlnp
+        netstat -ano -p tcp | Select-String ':1808'
+        Get-Process wslrelay -ErrorAction SilentlyContinue | Format-Table Id,ProcessName,StartTime
+        $sum = "$PWD\logs\summary.md"
+        "| case | payload | run | sends | send time | client recv of close | after close frame (recv 0, 10s) | netstat before client close | netstat client closed +2s | netstat client closed +10s |" | Out-File $sum -Encoding utf8
+        "|---|---|---|---|---|---|---|---|---|---|" | Out-File $sum -Append -Encoding utf8
+        foreach ($c in @(@('master','18080'),@('pr','18081'))) {
+          foreach ($size in @('100000','8000000')) {
+            escript wsl-test/ws_client.escript $c[0] $c[1] $size 5 $sum 2>&1 | Tee-Object -Append logs/client.log
+          }
+        }
+        wsl -u root -e bash -c 'cat /tmp/server-master.log /tmp/server-pr.log' | Tee-Object logs/servers.log
+        Get-Content $sum
+        Get-Content $sum | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+    - name: Upload logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: wsl-linger-logs
+        path: logs/
