@@ -1,19 +1,20 @@
 #!/usr/bin/env escript
-%% Runs on Windows. Usage: escript ws_client.escript Label Port PayloadBytes Runs SummaryFile
+%% Runs on Windows. Usage: escript ws_client.escript Label Host Port PayloadBytes Runs SummaryFile
 -mode(compile).
-main([Label, PortS, SizeS, RunsS, Summary]) ->
+main([Label, HostS, PortS, SizeS, RunsS, Summary]) ->
+    {ok, Host} = inet:parse_address(HostS),
     Port = list_to_integer(PortS), Size = list_to_integer(SizeS),
     io:format("=== ~s port ~p payload ~p, OTP ~s~n", [Label, Port, Size, erlang:system_info(otp_release)]),
     io:format("wslrelay: ~s~n", [os:cmd("tasklist /FI \"IMAGENAME eq wslrelay.exe\"")]),
     [begin
-        R = run(Label, Port, Size, N),
+        R = run(Label, Host, Port, Size, N),
         ok = file:write_file(Summary, io_lib:format("| ~s | ~p | ~p | ~s |~n", [Label, Size, N, R]), [append])
      end || N <- lists:seq(1, list_to_integer(RunsS))],
     ok.
 
-run(Label, Port, Len, N) ->
+run(Label, Host, Port, Len, N) ->
     io:format("~n--- ~s size ~p run ~p~n", [Label, Len, N]),
-    {ok, S} = gen_tcp:connect({127,0,0,1}, Port, [binary, {active,false}, {show_econnreset,true},
+    {ok, S} = gen_tcp:connect(Host, Port, [binary, {active,false}, {show_econnreset,true},
         {send_timeout, 10000}, {send_timeout_close, true}], 5000),
     {ok, Local} = inet:port(S),
     io:format("client local port ~p~n", [Local]),
