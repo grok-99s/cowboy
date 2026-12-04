@@ -15,7 +15,7 @@ main([Label, HostS, PortS, SizeS, RunsS, Summary]) ->
 run(Label, Host, Port, Len, N) ->
     io:format("~n--- ~s size ~p run ~p~n", [Label, Len, N]),
     {ok, S} = gen_tcp:connect(Host, Port, [binary, {active,false}, {show_econnreset,true},
-        {send_timeout, 10000}, {send_timeout_close, true}], 5000),
+        {send_timeout, 10000}, {send_timeout_close, true}, {exit_on_close, false}], 5000),
     {ok, Local} = inet:port(S),
     io:format("client local port ~p~n", [Local]),
     ok = gen_tcp:send(S, "GET /ws HTTP/1.1\r\nhost: localhost\r\nupgrade: websocket\r\nconnection: upgrade\r\n"
